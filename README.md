@@ -1,70 +1,453 @@
-# 3-Tier Names App (React + Python + PostgreSQL)
+# AWS Three-Tier Web Application Deployment
 
-A minimal full-stack app built to be deployed on **three separate AWS EC2
-instances**, one per tier. The data flow is strictly one direction:
+A production-style **Three-Tier Web Application** deployed on **Amazon Web Services (AWS)** using separate EC2 instances for the frontend, backend, and database.
+
+The project demonstrates cloud deployment, network isolation, secure communication, reverse proxying, SSL/TLS encryption, and PostgreSQL database integration.
+
+---
+
+# Architecture
 
 ```
-  Browser
-     │  HTTP (VITE_API_URL)
-     ▼
-┌──────────────┐      ┌──────────────┐      ┌──────────────┐
-│  FRONTEND    │ ───▶ │   BACKEND    │ ───▶ │   DATABASE   │
-│ React (Vite) │ HTTP │ FastAPI/Py   │ SQL  │ PostgreSQL   │
-│   EC2 #1     │      │   EC2 #2     │ 5432 │   EC2 #3     │
-└──────────────┘      └──────────────┘      └──────────────┘
+                                    Internet
+                                        │
+                                        │
+                              https://thexyz.online
+                                        │
+                                        ▼
+                          ┌────────────────────────┐
+                          │     GoDaddy DNS        │
+                          │   A Record → EC2 IP    │
+                          └────────────┬───────────┘
+                                       │
+                                       ▼
+                        ┌────────────────────────────────┐
+                        │ Frontend EC2 (Ubuntu 24.04)    │
+                        │                                │
+                        │  Nginx                         │
+                        │  React (Vite)                  │
+                        │  Let's Encrypt SSL             │
+                        └─────────────┬──────────────────┘
+                                      │
+                     HTTPS            │          Private VPC
+                Static Website        │
+                                      ▼
+                     Reverse Proxy (/api, /health)
+                                      │
+                                      ▼
+                    ┌─────────────────────────────────┐
+                    │ Backend EC2 (Ubuntu 24.04)      │
+                    │                                 │
+                    │ FastAPI                         │
+                    │ Uvicorn                         │
+                    │ Python                          │
+                    └──────────────┬──────────────────┘
+                                   │
+                      PostgreSQL TCP│5432
+                                   ▼
+                ┌────────────────────────────────────┐
+                │ Database EC2 (Ubuntu 24.04)        │
+                │ PostgreSQL 18                      │
+                │ appdb                              │
+                └────────────────────────────────────┘
 ```
 
-- The **frontend never touches the database.** It only calls the backend.
-- The **backend** is the only tier that connects to PostgreSQL.
-- Each tier is a self-contained folder with its own README and config, so
-  you can `scp`/clone just that folder onto its EC2 instance.
+---
 
-## Folder layout
+# Technology Stack
 
-| Folder       | Tier     | Deploy to | Key config             |
-| ------------ | -------- | --------- | ---------------------- |
-| `frontend/`  | React UI | EC2 #1    | `VITE_API_URL`         |
-| `backend/`   | Python   | EC2 #2    | `.env` (DB_* + CORS)   |
-| `database/`  | Postgres | EC2 #3    | `schema.sql`, pg_hba   |
+| Layer | Technology |
+|---------|------------|
+| Frontend | React + Vite |
+| Reverse Proxy | Nginx |
+| Backend | FastAPI |
+| Application Server | Uvicorn |
+| Database | PostgreSQL 18 |
+| Operating System | Ubuntu Server 24.04 |
+| Cloud | Amazon EC2 |
+| DNS | GoDaddy |
+| SSL | Let's Encrypt (Certbot) |
 
-## Deploy order (recommended)
+---
 
-1. **Database (EC2 #3)** first — see [`database/README.md`](database/README.md).
-   Note its **private IP**.
-2. **Backend (EC2 #2)** — see [`backend/README.md`](backend/README.md). Set
-   `DB_HOST` to the database's private IP and `ALLOWED_ORIGINS` to the
-   frontend's URL. Note the backend's **public IP**.
-3. **Frontend (EC2 #1)** — see [`frontend/README.md`](frontend/README.md).
-   Set `VITE_API_URL` to `http://<backend-public-ip>:8000`, then build.
+# Infrastructure
 
-## Security Groups summary
+Three EC2 instances were created inside the same AWS VPC.
 
-| Instance | Inbound port | Allowed source                        |
-| -------- | ------------ | ------------------------------------- |
-| Frontend | 80 (or 5173) | `0.0.0.0/0` (public users)            |
-| Backend  | 8000         | Frontend SG / `0.0.0.0/0` if direct   |
-| Database | 5432         | **Backend SG only** (never public)    |
+| Server | Purpose |
+|----------|---------|
+| Frontend EC2 | React application + Nginx |
+| Backend EC2 | FastAPI REST API |
+| Database EC2 | PostgreSQL |
 
-> Put all three instances in the **same VPC** and use **private IPs** for
-> backend→database traffic. Keep 5432 closed to the public internet.
+Communication between Backend and Database occurs only through **private IP addresses** inside the VPC.
 
-## Run it all locally first (optional)
+The database is never exposed to the public Internet.
 
-```bash
-# 1. Postgres (local): create DB + load schema
-psql -U postgres -c "CREATE DATABASE appdb;"
-psql -U postgres -d appdb -f database/schema.sql
+---
 
-# 2. Backend
-cd backend && python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env      # DB_HOST=localhost
-python main.py            # http://localhost:8000
+# Request Flow
 
-# 3. Frontend (new terminal)
-cd frontend && npm install
-cp .env.example .env      # VITE_API_URL=http://localhost:8000
-npm run dev               # http://localhost:5173
+```
+Browser
+   │
+   ▼
+https://thexyz.online
+   │
+   ▼
+Nginx
+   │
+   ├────────────► React Static Files
+   │
+   └────────────► /api/*
+                     │
+                     ▼
+                 FastAPI
+                     │
+                     ▼
+                PostgreSQL
 ```
 
-Open the frontend, type a name, click **Add**, then click **List**.
+---
+
+# Deployment Workflow
+
+## Step 1
+
+Deploy PostgreSQL on Database EC2.
+
+- Install PostgreSQL
+- Create database
+- Create application user
+- Configure authentication
+- Load schema
+
+---
+
+## Step 2
+
+Deploy Backend.
+
+- Install Python
+- Create virtual environment
+- Install dependencies
+- Configure environment variables
+- Connect to PostgreSQL
+- Create Systemd service
+- Expose FastAPI on port 8000
+
+---
+
+## Step 3
+
+Deploy Frontend.
+
+- Build React application
+- Install Nginx
+- Copy production build
+- Configure reverse proxy
+- Configure domain
+- Configure SSL
+- Enable HTTPS
+
+---
+
+# Network Architecture
+
+```
+Internet
+      │
+      ▼
+ Port 443
+      │
+      ▼
+Frontend EC2
+      │
+      │ HTTP (Private)
+      ▼
+Backend EC2
+      │
+      │ PostgreSQL
+      ▼
+Database EC2
+```
+
+---
+
+# Security
+
+## Security Groups
+
+### Frontend
+
+Allowed inbound
+
+```
+80
+443
+22 (Administrator IP only)
+```
+
+### Backend
+
+Allowed inbound
+
+```
+8000
+Source:
+Frontend Security Group
+```
+
+SSH is restricted to the administrator's public IP.
+
+### Database
+
+Allowed inbound
+
+```
+5432
+Source:
+Backend Security Group
+```
+
+The database cannot be accessed from the Internet.
+
+---
+
+# Database Security
+
+The PostgreSQL server is configured with
+
+```
+listen_addresses
+```
+
+allowing only the private network.
+
+Authentication is controlled using
+
+```
+pg_hba.conf
+```
+
+which allows only the backend server.
+
+Example
+
+```
+host appdb appuser 10.0.2.220/32 scram-sha-256
+```
+
+Passwords are never hardcoded inside the application.
+
+---
+
+# SSL/TLS
+
+HTTPS is implemented using
+
+- Let's Encrypt
+- Certbot
+- Nginx
+
+Certificate generation
+
+```
+sudo certbot --nginx \
+-d thexyz.online \
+-d www.thexyz.online
+```
+
+Certificates are automatically renewed using Certbot's systemd timer.
+
+---
+
+# HTTP → HTTPS Redirection
+
+Nginx permanently redirects all HTTP requests.
+
+```
+http://thexyz.online
+```
+
+↓
+
+```
+301 Moved Permanently
+```
+
+↓
+
+```
+https://thexyz.online
+```
+
+This ensures all traffic is encrypted.
+
+---
+
+# Reverse Proxy
+
+Nginx serves two purposes.
+
+## Static Files
+
+```
+/
+```
+
+serves the React application.
+
+## API
+
+```
+/api/*
+```
+
+is proxied internally to
+
+```
+http://10.0.2.220:8000
+```
+
+The backend is never directly exposed to users.
+
+---
+
+# Environment Variables
+
+## Frontend
+
+```
+VITE_API_URL=https://thexyz.online
+```
+
+---
+
+## Backend
+
+```
+DB_HOST=10.0.3.100
+DB_PORT=5432
+DB_NAME=appdb
+DB_USER=appuser
+DB_PASSWORD=********
+ALLOWED_ORIGINS=https://thexyz.online
+```
+
+---
+
+# Security Features
+
+- HTTPS encryption
+- TLS certificates
+- Reverse proxy
+- Private VPC communication
+- Security Groups
+- PostgreSQL authentication
+- Private database subnet communication
+- CORS protection
+- Environment variables for secrets
+- Systemd service management
+
+---
+
+# Ports
+
+| Port | Service |
+|--------|----------|
+| 80 | HTTP |
+| 443 | HTTPS |
+| 8000 | FastAPI |
+| 5432 | PostgreSQL |
+| 22 | SSH |
+
+---
+
+# AWS Services Used
+
+- Amazon EC2
+- Amazon VPC
+- Security Groups
+- Internet Gateway
+- Route Tables
+- Public IPv4 Address
+
+External Services
+
+- GoDaddy DNS
+- Let's Encrypt
+- Certbot
+
+---
+
+# High-Level Deployment Diagram
+
+```
+                  GoDaddy DNS
+                       │
+                       ▼
+                Public IP Address
+                       │
+                 Port 80 / 443
+                       │
+                       ▼
+                  Frontend EC2
+                  ─────────────
+                 React + Nginx
+                       │
+             Reverse Proxy (/api)
+                       │
+                       ▼
+                  Backend EC2
+                FastAPI + Uvicorn
+                       │
+             PostgreSQL Connection
+                       │
+                       ▼
+                 Database EC2
+                  PostgreSQL 18
+```
+
+---
+
+# Repository Structure
+
+```
+AWS-deployment/
+
+│
+├── frontend/
+│      React + Vite
+│
+├── backend/
+│      FastAPI
+│
+├── database/
+│      PostgreSQL schema
+│
+└── README.md
+```
+
+---
+
+# Future Improvements
+
+- Application Load Balancer (ALB)
+- Auto Scaling Group
+- Amazon RDS
+- AWS Certificate Manager (ACM)
+- Route 53
+- Docker
+- Kubernetes (Amazon EKS)
+- CI/CD using GitHub Actions
+- Infrastructure as Code using Terraform
+- Monitoring using CloudWatch
+- AWS WAF
+- AWS Secrets Manager
+
+---
+
+# License
+
+MIT License
